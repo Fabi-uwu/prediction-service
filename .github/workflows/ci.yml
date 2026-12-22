@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pred
+          POSTGRES_PASSWORD: pred
+          POSTGRES_DB: predictions
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pred" --health-interval 2s --health-retries 30
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
+    env:
+      PGPASSWORD: pred
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - name: Create test databases
+        run: |
+          psql -h localhost -U pred -d predictions -c "CREATE DATABASE predictions_it"
+          psql -h localhost -U pred -d predictions -c "CREATE DATABASE predictions_test"
+      - name: Install Python dependencies and train the model
+        run: |
+          pip install -r requirements.txt
+          python model/train.py
+      - name: Gateway unit + integration tests (JUnit, MockMvc, real PostgreSQL/Redis)
+        working-directory: gateway
+        env:
+          IT_DATABASE_URL: jdbc:postgresql://localhost:5432/predictions_it
+          IT_REDIS_URL: redis://localhost:6379/1
+        run: mvn -B package
+      - name: Worker unit + integration tests (pytest)
+        env:
+          TEST_DATABASE_URL: postgresql://pred:pred@localhost:5432/predictions_test
+          TEST_REDIS_URL: redis://localhost:6379/2
+        run: pytest worker/tests -q
+      - name: End-to-end fault test (frozen worker, re-queue, no duplicates)
+        env:
+          E2E_DATABASE_URL: postgresql://pred:pred@localhost:5432/predictions
+          E2E_REDIS_URL: redis://localhost:6379/3
+        run: python tests/e2e_test.py
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait
+      - name: Smoke test through the gateway
+        run: |
+          curl -fsS -X POST "localhost:8080/v1/predictions?waitMs=10000" \
+            -H 'content-type: application/json' \
+            -d '{"distance_km":120,"weight_kg":3.5,"hour":18,"day_of_week":5,"carrier_load":0.9,"weather":"storm"}' \
+            | tee /dev/stderr | grep -q '"status":"DONE"'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs

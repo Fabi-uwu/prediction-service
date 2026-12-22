@@ -1,0 +1,32 @@
+server:
+  port: ${PORT:8080}
+  tomcat:
+    threads:
+      max: 400
+
+spring:
+  application:
+    name: prediction-gateway
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/predictions}
+    username: ${DATABASE_USER:pred}
+    password: ${DATABASE_PASSWORD:pred}
+    hikari:
+      maximum-pool-size: 20
+  data:
+    redis:
+      url: ${REDIS_URL:redis://localhost:6379}
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+
+predictions:
+  max-wait-ms: 10000
+  stale-queued-after-ms: 30000
+  maintenance-interval-ms: 2000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

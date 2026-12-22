@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+gateway/target/
+model/artifacts/
+.DS_Store

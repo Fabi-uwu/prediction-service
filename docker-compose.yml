@@ -1,0 +1,47 @@
+# docker compose up --build --scale worker=4
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: pred
+      POSTGRES_PASSWORD: pred
+      POSTGRES_DB: predictions
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pred -d predictions"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:8
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  gateway:
+    build: ./gateway
+    ports: ["8080:8080"]
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/predictions
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8080 && printf \"GET /actuator/health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q UP <&3'"]
+      interval: 3s
+      retries: 40
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://pred:pred@postgres:5432/predictions
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      gateway: { condition: service_healthy }  # the gateway's Flyway migration creates the table
+    stop_signal: SIGTERM
+    deploy:
+      replicas: 2
