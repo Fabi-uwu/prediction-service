@@ -13,6 +13,10 @@ spring:
     password: ${DATABASE_PASSWORD:pred}
     hikari:
       maximum-pool-size: 20
+  flyway:
+    # Migrations run as the schema owner; the app itself can use a role with DML rights only.
+    user: ${FLYWAY_USER:${DATABASE_USER:pred}}
+    password: ${FLYWAY_PASSWORD:${DATABASE_PASSWORD:pred}}
   data:
     redis:
       url: ${REDIS_URL:redis://localhost:6379}

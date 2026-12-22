@@ -1,8 +1,5 @@
 package dev.fabianmora.predictions.store;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.fabianmora.predictions.core.Prediction;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -15,6 +12,9 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 @Repository
 public class PredictionRepository {
@@ -77,7 +77,7 @@ public class PredictionRepository {
     private String toJson(Map<String, Object> value) {
         try {
             return json.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalArgumentException("features are not serializable", e);
         }
     }
@@ -88,7 +88,7 @@ public class PredictionRepository {
         }
         try {
             return json.readValue(value, MAP);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("corrupt JSON in predictions table", e);
         }
     }

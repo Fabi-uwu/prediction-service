@@ -26,7 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -152,5 +152,15 @@ class PredictionControllerTest {
         mvc.perform(get("/v1/predictions/" + UUID.randomUUID()))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.error").value("internal error"));
+    }
+
+    @Test
+    @DisplayName("framework errors keep their status instead of becoming 500")
+    void wrongMethodAndUnknownRoute_keepTheirStatus() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/v1/predictions"))
+                .andExpect(status().isMethodNotAllowed());
+        mvc.perform(get("/no/such/route")).andExpect(status().isNotFound());
+        mvc.perform(post("/v1/predictions").contentType(MediaType.TEXT_PLAIN).content("hi"))
+                .andExpect(status().isUnsupportedMediaType());
     }
 }

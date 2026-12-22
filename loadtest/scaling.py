@@ -102,7 +102,7 @@ def main() -> int:
     finally:
         stack.close()
 
-    print(f"\n| Workers | Predictions/s | p50 ms | p99 ms | Scaling efficiency |\n|---|---|---|---|---|")
+    print("\n| Workers | Predictions/s | p50 ms | p99 ms | Scaling efficiency |\n|---|---|---|---|---|")
     for r in rows:
         print(f"| {r['workers']} | {r['rps']:,.0f} | {r['p50']:.1f} | {r['p99']:.1f} | {r['efficiency']:.0%} |")
     return 0

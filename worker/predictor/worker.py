@@ -44,7 +44,7 @@ class Worker:
             except InvalidFeatures as e:
                 errors[job.id] = str(e)
 
-        results = dict(zip((i for i, _ in valid), self.predictor.predict([d for _, d in valid])))
+        results = dict(zip((i for i, _ in valid), self.predictor.predict([d for _, d in valid]), strict=True))
         if results:
             self.store.complete(results)
         if errors:

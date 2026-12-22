@@ -87,7 +87,7 @@ def main() -> int:
 
         model = Predictor(str(ROOT / "model/artifacts/model.joblib"))
         expected = model.predict([Delivery.from_dict(f) for f in ids.values()])
-        for (job_id, _), exp in zip(ids.items(), expected):
+        for (job_id, _), exp in zip(ids.items(), expected, strict=True):
             assert after[job_id] == exp, f"wrong result for {job_id}: {after[job_id]} != {exp}"
         print(f"results match the model for all {JOBS} jobs; the {len(held)} jobs held by the frozen worker "
               f"were finished by others; none duplicated or lost")

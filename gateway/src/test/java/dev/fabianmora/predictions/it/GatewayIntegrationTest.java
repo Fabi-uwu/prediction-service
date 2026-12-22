@@ -2,8 +2,6 @@ package dev.fabianmora.predictions.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.fabianmora.predictions.core.QueueMaintenance;
 import dev.fabianmora.predictions.queue.JobQueue;
 import java.net.URI;
@@ -27,6 +25,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Runs against a real PostgreSQL and Redis (CI starts them as service

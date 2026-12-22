@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -52,6 +53,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, String>> unexpected(Exception e) {
+        // Spring's own errors (404 no route, 405, 415, ...) carry their status:
+        // keep it instead of turning client mistakes into logged 500s.
+        if (e instanceof ErrorResponse framework) {
+            return error(HttpStatus.valueOf(framework.getStatusCode().value()), framework.getBody().getTitle());
+        }
         log.error("unhandled error", e);
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "internal error");
     }

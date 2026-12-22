@@ -1,7 +1,7 @@
 # prediction-service — distributed ML inference with no lost jobs
 
 A multi-tier service that scores parcel deliveries for **late-delivery risk**.
-A **Spring Boot** gateway accepts requests and stores them in **PostgreSQL**,
+A **Spring Boot 4** gateway accepts requests and stores them in **PostgreSQL**,
 a reliable **Redis** queue distributes them, and horizontally scalable
 **Python** workers run batched inference with a scikit-learn model. Workers can
 crash, hang or be scaled up and down at any time without losing or duplicating
@@ -24,17 +24,22 @@ PostgreSQL, Redis, the workers and 48 load-generating processes. Each request
 is a full round trip (`POST ?waitMs=`): HTTP → insert → queue → batched
 inference → update → pub/sub → HTTP response.
 
-| Workers | Predictions/s | p50 | p99 | Scaling efficiency |
-|---|---|---|---|---|
-| 1 | 778 | 53 ms | 146 ms | 100% |
-| 2 | 1,400 | 30 ms | 65 ms | 90% |
-| 4 | 1,499 | 28 ms | 77 ms | 48% |
-| 8 | 1,193 | 26 ms | 140 ms | 19% |
+| Workers | Predictions/s | p50 | p99 |
+|---|---|---|---|
+| 1 | 2,123 | 21 ms | 49 ms |
+| 2 | 2,556 | 16 ms | 52 ms |
+| 4 | 2,640 | 16 ms | 40 ms |
+| 8 | 2,409 | 17 ms | 41 ms |
 
-Workers scale almost linearly from 1 to 2. After that the bottleneck is the
-shared machine: at 4 workers each worker uses ~10% CPU while the gateway caps
-out near 1.2–1.5k submissions/s. The gateway is stateless, so the next step is
-more gateway replicas on more machines, not more workers on this one.
+A single worker already handles over 2,000 predictions/s thanks to
+micro-batching, so beyond two workers the limit is the shared machine (the
+gateway, PostgreSQL and 48 load-generating processes on the same 10 cores), not
+inference. The gateway is stateless, so the next step is more gateway replicas
+on more machines.
+
+History: the first version reached 1,400/s with two workers. Batching the
+worker's result writes into one SQL statement and upgrading to Spring Boot 4
+raised that to 2,556/s, a 1.8x gain.
 
 **Model** (`model/artifacts/metrics.json`, written by `model/train.py`; held-out 25%): ROC AUC **0.786** for gradient
 boosting vs **0.733** for a logistic-regression baseline. The data is synthetic,
@@ -78,7 +83,7 @@ curl -X POST 'localhost:8080/v1/predictions?waitMs=5000' \
 
 | Suite | Count | What it covers |
 |---|---|---|
-| `PredictionControllerTest` (MockMvc) | 11 | Status codes, Location header, per-field validation errors, malformed JSON, bad headers, no internal details in 500s |
+| `PredictionControllerTest` (MockMvc) | 12 | Status codes, Location header, per-field validation errors, malformed JSON, bad headers, no internal details in 500s, framework errors keep 404/405/415 |
 | `PredictionServiceTest` (Mockito) | 9 | Insert-before-enqueue, idempotent replay and conflict, Redis down, register-before-push ordering, long-poll timeout |
 | `GatewayIntegrationTest` (real PostgreSQL + Redis) | 7 | 16 concurrent requests with one key create one job; dead-worker re-queue leaves live workers alone; sweeper re-pushes lost jobs but not merely slow ones; long-poll wakes on pub/sub |
 | `worker/tests` (pytest, real PostgreSQL + Redis) | 22 | Feature validation (parametrized), batch scoring, duplicate delivery is a no-op, poison jobs, max attempts, crash recovery of own processing list, completion events, no open transactions |
@@ -131,14 +136,29 @@ cd worker && ../.venv/bin/python -m predictor.worker   # start as many as you li
 - The model is trained on synthetic data. The pipeline (versioned artifact,
   holdout metrics, baseline comparison) is the point, not the dataset.
 
-## Security notes
+## Security
 
-This is a portfolio project meant to run locally or in a private network:
+Scope: a portfolio service meant for a laptop or a private network.
 
-- No authentication or rate limiting on the API. Put it behind an API gateway
-  or add Spring Security before exposing it.
-- `pred`/`pred` are development credentials for Docker Compose and CI only;
-  real deployments should inject secrets through the environment.
-- What it does do: parameterized SQL everywhere, input validation at the API
-  and again in the worker, no internal details in error responses, non-root
-  containers, and model artifacts loaded only from the service's own training step.
+- **No authentication or rate limiting** on the API. Put it behind an API gateway
+  or add Spring Security before exposing it. Docker Compose publishes the
+  gateway on `127.0.0.1` only, never on all interfaces.
+- **Least-privilege database access:** the services connect as `pred_app`, which
+  can only read and write rows. Migrations run as `pred_owner`, and the
+  PostgreSQL superuser is used only by the init script (`deploy/init-db.sql`).
+  A compromised worker cannot drop tables or run `COPY ... PROGRAM`.
+- **Dependencies:** all 125 Maven artifacts, transitive ones included, were
+  checked against the OSV database. Spring Boot 3.5 pulled in Tomcat,
+  Spring MVC, Jackson, Netty and PostgreSQL-driver versions with known
+  CVEs, some critical. The Spring Framework 6.2 issues are fixed only in 7.x,
+  so the gateway moved to **Spring Boot 4.2 (Spring Framework 7, Jackson 3)**,
+  and the rescan is clean. Python dependencies pass `pip-audit`.
+- **Static analysis:** `ruff` (including the `bandit` security rules) and
+  `bandit` report no findings.
+- **Also in place:** parameterized SQL everywhere; validation at the API and
+  again in the worker; framework errors keep their status (404/405/415) while
+  unexpected ones return a generic 500 without internals; non-root containers;
+  CI runs with read-only repository permissions; the model is unpickled only
+  from the service's own build-time training step.
+- `local-dev-only`, `pred_owner` and `pred_app` are development credentials
+  for Docker Compose; real deployments inject secrets through the environment.
