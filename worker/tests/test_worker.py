@@ -114,3 +114,17 @@ def test_completion_is_published(db, redis_client, predictor):
 
     msg = sub.get_message(timeout=2)
     assert msg and msg["data"] == job_id
+
+
+def test_store_never_leaves_a_transaction_open(db, redis_client, predictor):
+    # A worker frozen mid-transaction would hold row locks and block the others.
+    from psycopg.pq import TransactionStatus
+
+    ids = [enqueue(db, redis_client) for _ in range(3)]
+    store = PredictionStore(db)
+    jobs = store.start(ids, "w1")
+    assert db.info.transaction_status == TransactionStatus.IDLE
+    store.complete({jobs[0].id: {"late": False}})
+    store.fail({jobs[1].id: "bad input"})
+    assert db.info.transaction_status == TransactionStatus.IDLE
+    assert row(db, jobs[0].id)[0] == "DONE" and row(db, jobs[1].id)[0] == "FAILED"

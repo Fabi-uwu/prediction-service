@@ -1,5 +1,10 @@
 """PostgreSQL access for the worker. The table is created by the gateway's
-Flyway migration (gateway/src/main/resources/db/migration)."""
+Flyway migration (gateway/src/main/resources/db/migration).
+
+Every method is a single autocommit statement, never an explicit transaction.
+A worker that freezes between BEGIN and COMMIT would keep its rows locked and
+stall every other worker that is handed the same jobs; with one statement the
+server commits on its own even if the client stops responding."""
 import uuid
 from dataclasses import dataclass
 
@@ -22,35 +27,32 @@ class PredictionStore:
         """Marks jobs RUNNING and counts the attempt. Jobs already finished
         (a duplicate delivery) are not returned, so they are never redone."""
         valid = [i for i in ids if _is_uuid(i)]
-        with self.conn.transaction():
-            rows = self.conn.execute(
-                """UPDATE predictions
-                      SET status = 'RUNNING', attempts = attempts + 1, worker_id = %s, updated_at = now()
-                    WHERE id = ANY(%s::uuid[]) AND status IN ('QUEUED', 'RUNNING')
-                RETURNING id, features, attempts""",
-                (worker_id, valid),
-            ).fetchall()
+        rows = self.conn.execute(
+            """UPDATE predictions
+                  SET status = 'RUNNING', attempts = attempts + 1, worker_id = %s, updated_at = now()
+                WHERE id = ANY(%s::uuid[]) AND status IN ('QUEUED', 'RUNNING')
+            RETURNING id, features, attempts""",
+            (worker_id, valid),
+        ).fetchall()
         return [ClaimedJob(str(r[0]), r[1], r[2]) for r in rows]
 
     def complete(self, results: dict[str, dict]) -> None:
-        with self.conn.transaction():
-            with self.conn.cursor() as cur:
-                cur.executemany(
-                    """UPDATE predictions
-                          SET status = 'DONE', result = %s, completed_at = now(), updated_at = now()
-                        WHERE id = %s AND status = 'RUNNING'""",
-                    [(Jsonb(res), job_id) for job_id, res in results.items()],
-                )
+        self.conn.execute(
+            """UPDATE predictions p
+                  SET status = 'DONE', result = r.result, completed_at = now(), updated_at = now()
+                 FROM unnest(%s::uuid[], %s::jsonb[]) AS r(id, result)
+                WHERE p.id = r.id AND p.status = 'RUNNING'""",
+            (list(results), [Jsonb(v) for v in results.values()]),
+        )
 
     def fail(self, errors: dict[str, str]) -> None:
-        with self.conn.transaction():
-            with self.conn.cursor() as cur:
-                cur.executemany(
-                    """UPDATE predictions
-                          SET status = 'FAILED', error = %s, completed_at = now(), updated_at = now()
-                        WHERE id = %s AND status = 'RUNNING'""",
-                    [(err[:500], job_id) for job_id, err in errors.items()],
-                )
+        self.conn.execute(
+            """UPDATE predictions p
+                  SET status = 'FAILED', error = r.error, completed_at = now(), updated_at = now()
+                 FROM unnest(%s::uuid[], %s::text[]) AS r(id, error)
+                WHERE p.id = r.id AND p.status = 'RUNNING'""",
+            (list(errors), [e[:500] for e in errors.values()]),
+        )
 
 
 def _is_uuid(value: str) -> bool:

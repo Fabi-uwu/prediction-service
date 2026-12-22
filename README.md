@@ -50,6 +50,7 @@ The model is within 0.004 of that ceiling.
 | Redis loses the push (outage, restart) | The row is written to PostgreSQL *before* the push. A sweeper re-pushes jobs that are `QUEUED` too long **and** absent from the queue (`LPOS`), so a long backlog is never re-pushed. |
 | A job keeps failing (poison message) | `attempts` is counted per claim; after 3 the job is marked `FAILED` with a reason instead of looping forever. |
 | Client retries a request | `Idempotency-Key` header: same key + same body returns the original job, same key + different body is `409`. Enforced by a unique index, so it is race-free. |
+| Worker freezes in the middle of a database write | Every write is one autocommit statement, never an explicit BEGIN/COMMIT, so a frozen process cannot leave rows locked for the other workers. (The first CI run on Linux caught exactly this: a worker frozen between `UPDATE` and `COMMIT` stalled the rest of the cluster.) |
 | Invalid input | Validated at the API (Bean Validation, `400` listing every bad field) and again in the worker, which treats database rows as external input. |
 
 Waiting for a result does not poll the database: the gateway registers a
@@ -80,7 +81,7 @@ curl -X POST 'localhost:8080/v1/predictions?waitMs=5000' \
 | `PredictionControllerTest` (MockMvc) | 11 | Status codes, Location header, per-field validation errors, malformed JSON, bad headers, no internal details in 500s |
 | `PredictionServiceTest` (Mockito) | 9 | Insert-before-enqueue, idempotent replay and conflict, Redis down, register-before-push ordering, long-poll timeout |
 | `GatewayIntegrationTest` (real PostgreSQL + Redis) | 7 | 16 concurrent requests with one key create one job; dead-worker re-queue leaves live workers alone; sweeper re-pushes lost jobs but not merely slow ones; long-poll wakes on pub/sub |
-| `worker/tests` (pytest, real PostgreSQL + Redis) | 21 | Feature validation (parametrized), batch scoring, duplicate delivery is a no-op, poison jobs, max attempts, crash recovery of own processing list, completion events |
+| `worker/tests` (pytest, real PostgreSQL + Redis) | 22 | Feature validation (parametrized), batch scoring, duplicate delivery is a no-op, poison jobs, max attempts, crash recovery of own processing list, completion events, no open transactions |
 | `tests/e2e_test.py` | 1 | Real stack with 3 workers: one is frozen with `SIGSTOP` while holding jobs, the others finish all 600, the frozen one is resumed, and every stored result is checked against the model |
 
 CI runs all of it against PostgreSQL and Redis service containers, and also
@@ -129,3 +130,15 @@ cd worker && ../.venv/bin/python -m predictor.worker   # start as many as you li
   times out first, the others fall back to their own timeout (still correct, just late).
 - The model is trained on synthetic data. The pipeline (versioned artifact,
   holdout metrics, baseline comparison) is the point, not the dataset.
+
+## Security notes
+
+This is a portfolio project meant to run locally or in a private network:
+
+- No authentication or rate limiting on the API. Put it behind an API gateway
+  or add Spring Security before exposing it.
+- `pred`/`pred` are development credentials for Docker Compose and CI only;
+  real deployments should inject secrets through the environment.
+- What it does do: parameterized SQL everywhere, input validation at the API
+  and again in the worker, no internal details in error responses, non-root
+  containers, and model artifacts loaded only from the service's own training step.
